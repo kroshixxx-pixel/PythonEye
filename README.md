@@ -1,18 +1,20 @@
 # PythonEye
 
-A full-screen animated eye rendered from terminal text and ANSI true-colour characters. Uses only the Python standard library.
+A large animated eye rendered from dense terminal characters and ANSI true-colour shading. Uses only the Python standard library.
 
-## Run
+## Run on Windows 10
 
-```bash
-python main.py
+Install Python 3 if it is not already installed, then double-click `main.py`. If Windows opens it in an editor instead of running it, open Command Prompt in the project folder and run:
+
+```bat
+py main.py
 ```
 
-Use a modern terminal. On Windows, use Windows Terminal or a recent Windows Console; on Linux/macOS, use a terminal with SGR mouse-motion support.
+For the best detail, maximize the terminal window. The program uses the available terminal character cells; it does not change the terminal's font size. Smaller terminal font settings show more detail at once.
 
 ## Controls
 
 - Move the mouse cursor — the eye follows it.
 - Alt + F4 — close the terminal window.
 
-The eye artwork is now approximately one fifth of its previous width and height. There are no other in-app controls.
+There are no other in-app controls.
