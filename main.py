@@ -136,7 +136,7 @@ class Eye:
         hint = " [Q] QUIT   [SPACE] PAUSE   [ARROWS/WASD] LOOK "
         if height > 2:
             status = (label + (" " * max(2, width - len(label) - len(hint))) + hint)[:width]
-            out[-1] = rgb((125, 22, 35), status)
+            out[-1] = rgb((125, 22, 35), status) + RESET
         return "\n".join(out)
 
 def enable_windows_ansi():
