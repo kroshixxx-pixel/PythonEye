@@ -14,23 +14,16 @@ import shutil
 import sys
 import time
 
-# ANSI terminal controls
 ESC = "\x1b["
 RESET = ESC + "0m"
 ALT_ON = ESC + "?1049h"
 ALT_OFF = ESC + "?1049l"
 HIDE_CURSOR = ESC + "?25l"
 SHOW_CURSOR = ESC + "?25h"
-MOUSE_ON = ESC + "?1003h" + ESC + "?1006h"
-MOUSE_OFF = ESC + "?1003l" + ESC + "?1006l"
 CLEAR = ESC + "2J"
 HOME = ESC + "H"
-
 RED = (226, 36, 48)
 DARK_RED = (95, 10, 20)
-PALE = (176, 177, 174)
-WHITE = (218, 218, 211)
-BLACK = (5, 5, 7)
 GLYPHS = " .,:;irsXA253hMHGS#9B&@"
 
 def rgb(color: tuple[int, int, int], char: str, bold: bool = False) -> str:
@@ -43,20 +36,15 @@ def mix(a, b, t):
 
 class Eye:
     def __init__(self):
-        self.x = 0.0
-        self.y = 0.0
-        self.target_x = 0.0
-        self.target_y = 0.0
-        self.paused = False
+        self.x = self.y = self.target_x = self.target_y = 0.0
         self.started = time.monotonic()
         self.rng = random.Random(21)
         self.blink = 0.0
         self.next_blink = 2.4
 
     def update(self, dt: float):
-        if not self.paused:
-            self.x += (self.target_x - self.x) * min(1, dt * 5.5)
-            self.y += (self.target_y - self.y) * min(1, dt * 5.5)
+        self.x += (self.target_x - self.x) * min(1, dt * 5.5)
+        self.y += (self.target_y - self.y) * min(1, dt * 5.5)
         t = time.monotonic() - self.started
         if t >= self.next_blink:
             self.blink = min(1.0, self.blink + dt * 7)
@@ -66,9 +54,9 @@ class Eye:
             self.blink = max(0.0, self.blink - dt * 5)
 
     def render(self, width: int, height: int) -> str:
-        # Keep a generous border so the composition breathes on any terminal.
-        w = max(10, min(width - 4, int(width * .156)))
-        h = max(4, min(height - 4, int(height * .104)))
+        # Use most of the terminal: more character cells means finer ASCII detail.
+        w = max(24, min(width - 2, int(width * .86)))
+        h = max(8, min(height - 2, int(height * .56)))
         left = (width - w) // 2
         top = (height - h) // 2
         out = [HOME]
@@ -85,7 +73,6 @@ class Eye:
                 x, y = xx - left, yy - top
                 nx = (x - w / 2) / (w * .46)
                 ny = (y - h / 2) / (h * .43)
-                # Almond-shaped opening, slightly tapered at both corners.
                 edge = max(0.0, 1.0 - abs(nx) ** 1.65) ** .68
                 opening = edge * blink_scale
                 inside = abs(ny) < opening and -0.98 < nx < 0.98
@@ -96,14 +83,13 @@ class Eye:
                                ((y - iris_cy) / max(1, pupil_ry * blink_scale)) ** 2)
                 if inside:
                     if pr < 1:
-                        # Glossy, near-black pupil with a small reflected highlight.
-                        highlight = ((x - (iris_cx - pupil_rx * .30)) / max(1, pupil_rx * .17)) ** 2 + ((y - (iris_cy - pupil_ry * .35)) / max(1, pupil_ry * .18)) ** 2
+                        highlight = (((x - (iris_cx - pupil_rx * .30)) / max(1, pupil_rx * .17)) ** 2 +
+                                     ((y - (iris_cy - pupil_ry * .35)) / max(1, pupil_ry * .18)) ** 2)
                         if highlight < 1:
                             row.append(rgb((245, 242, 232), "@", True))
                         else:
                             row.append(rgb((2, 2, 4), random.choice(" .:;"), True))
                     elif ir < 1:
-                        # Radial iris fibers, dark spokes and red inner ring.
                         angle = math.atan2(iris_dy, iris_dx)
                         fiber = (math.sin(angle * 47 + ir * 18 + t * .6) +
                                  .45 * math.sin(angle * 83 - ir * 13))
@@ -121,23 +107,15 @@ class Eye:
                         c = tuple(max(0, min(255, int(v + grain))) for v in c)
                         row.append(rgb(c, random.choice(" .,:;irsXA")))
                 else:
-                    # Black field with subtle red horizontal scan/glitch fragments.
                     noise = math.sin(x * .19 + y * .43 + t * 1.4) * math.cos(y * .31 - t)
                     streak = (int(t * 11 + y * 3) % 37 == 0 and
                               self.rng.random() < .045)
                     if abs(ny) < 1.35 and abs(nx) < 1.12 and (noise > .87 or streak):
                         row.append(rgb((72, 12, 22), random.choice(".,:;")))
-                    elif (yy < top - 1 or yy > top + h + 1) and self.rng.random() < .001:
-                        row.append(rgb((80, 80, 78), random.choice("01abcdef")))
                     else:
                         row.append(" ")
             out.append("".join(row) + RESET)
 
-        # Small terminal-style status line at the bottom, not a GUI overlay.
-        label = " PYTHON EYE  //  TEXT RENDER ENGINE "
-        if height > 2:
-            status = label[:width]
-            out[-1] = rgb((125, 22, 35), status) + RESET
         return "\n".join(out)
 
 def enable_windows_ansi():
@@ -153,21 +131,7 @@ def enable_windows_ansi():
     except Exception:
         pass
 
-def read_mouse_event(buffer: str):
-    """Return (x, y, remaining_buffer) for an SGR mouse motion event."""
-    import re
-    match = re.search(r"\x1b\[<(\d+);(\d+);(\d+)M", buffer)
-    if not match:
-        marker = buffer.rfind("\x1b[<")
-        return None, buffer[marker:] if marker >= 0 else ""
-    button, x, y = map(int, match.groups())
-    remaining = buffer[match.end():]
-    if button & 32:
-        return (x, y), remaining
-    return None, remaining
-
 def read_windows_mouse_events():
-    """Read native Windows console mouse records without relying on msvcrt."""
     import ctypes
     from ctypes import wintypes
 
@@ -175,14 +139,11 @@ def read_windows_mouse_events():
         _fields_ = [("X", wintypes.SHORT), ("Y", wintypes.SHORT)]
 
     class MOUSE_EVENT_RECORD(ctypes.Structure):
-        _fields_ = [("dwMousePosition", COORD),
-                    ("dwButtonState", wintypes.DWORD),
-                    ("dwControlKeyState", wintypes.DWORD),
-                    ("dwEventFlags", wintypes.DWORD)]
+        _fields_ = [("dwMousePosition", COORD), ("dwButtonState", wintypes.DWORD),
+                    ("dwControlKeyState", wintypes.DWORD), ("dwEventFlags", wintypes.DWORD)]
 
     class EVENT_UNION(ctypes.Union):
-        _fields_ = [("MouseEvent", MOUSE_EVENT_RECORD),
-                    ("raw", ctypes.c_byte * 16)]
+        _fields_ = [("MouseEvent", MOUSE_EVENT_RECORD), ("raw", ctypes.c_byte * 16)]
 
     class INPUT_RECORD(ctypes.Structure):
         _fields_ = [("EventType", wintypes.WORD), ("Event", EVENT_UNION)]
@@ -204,35 +165,23 @@ def read_windows_mouse_events():
                     events.append((mouse.dwMousePosition.X + 1, mouse.dwMousePosition.Y + 1))
     return events
 
-def read_input_chunk():
-    if os.name == "nt":
-        return ""
-    import select
-    if not select.select([sys.stdin], [], [], 0)[0]:
-        return ""
-    return os.read(sys.stdin.fileno(), 128).decode("utf-8", "ignore")
-
 def main():
     enable_windows_ansi()
-    old = None
-    if os.name != "nt":
-        import termios, tty
-        old = termios.tcgetattr(sys.stdin.fileno())
-        tty.setcbreak(sys.stdin.fileno())
-    else:
-        try:
-            import ctypes
-            kernel = ctypes.windll.kernel32
-            handle = kernel.GetStdHandle(-10)
-            mode = ctypes.c_uint()
-            if kernel.GetConsoleMode(handle, ctypes.byref(mode)):
-                kernel.SetConsoleMode(handle, mode.value | 0x0010 | 0x0080 | 0x0004)
-        except Exception:
-            pass
+    old_mode = None
+    kernel = None
+    handle = None
+    if os.name == "nt":
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        handle = kernel.GetStdHandle(-10)
+        mode = ctypes.c_uint()
+        if kernel.GetConsoleMode(handle, ctypes.byref(mode)):
+            old_mode = mode.value
+            # Mouse input + extended flags; disable Quick Edit so clicks don't freeze animation.
+            kernel.SetConsoleMode(handle, (mode.value | 0x0010 | 0x0080 | 0x0004) & ~0x0040)
 
     eye = Eye()
-    input_buffer = ""
-    print(ALT_ON + HIDE_CURSOR + MOUSE_ON + CLEAR, end="", flush=True)
+    print(ALT_ON + HIDE_CURSOR + CLEAR, end="", flush=True)
     last = time.monotonic()
     try:
         while True:
@@ -242,15 +191,18 @@ def main():
             if os.name == "nt":
                 mouse_events = read_windows_mouse_events()
             else:
-                chunk = read_input_chunk()
-                if chunk:
-                    input_buffer += chunk
+                import select
+                import termios
+                import tty
+                if old_mode is None:
+                    old_mode = termios.tcgetattr(sys.stdin.fileno())
+                    tty.setcbreak(sys.stdin.fileno())
                 mouse_events = []
-                while True:
-                    event, input_buffer = read_mouse_event(input_buffer)
-                    if event is None:
-                        break
-                    mouse_events.append(event)
+                if select.select([sys.stdin], [], [], 0)[0]:
+                    data = os.read(sys.stdin.fileno(), 256).decode("utf-8", "ignore")
+                    import re
+                    for match in re.finditer(r"\x1b\[<\d+;(\d+);(\d+)M", data):
+                        mouse_events.append((int(match.group(1)), int(match.group(2))))
             for mouse_x, mouse_y in mouse_events:
                 size = shutil.get_terminal_size((100, 32))
                 eye.target_x = max(-1.0, min(1.0, (mouse_x - size.columns / 2) / max(1, size.columns * .34)))
@@ -263,12 +215,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        sys.stdout.write(RESET + MOUSE_OFF + SHOW_CURSOR + ALT_OFF + "\n")
+        sys.stdout.write(RESET + "\x1b[?1003l\x1b[?1006l" + SHOW_CURSOR + ALT_OFF + "\n")
         sys.stdout.flush()
-        if old is not None:
-            import termios
-            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, old)
-
-
-if __name__ == "__main__":
-    main()
+        if os.name == "nt" and old_mode is not None:
+            kernel.SetConsoleMode(handle, old_mode)
