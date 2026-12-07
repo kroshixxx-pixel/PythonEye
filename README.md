@@ -4,17 +4,15 @@ A full-screen animated eye rendered entirely from terminal text and ANSI true-co
 
 ## Run
 
-\`\`\`bash
+```bash
 python main.py
-\`\`\`
+```
 
-For the intended effect, run it in a modern terminal with ANSI 24-bit color support and maximize the terminal window. The app switches to the terminal's alternate full-screen buffer and uses the available terminal dimensions.
+For the intended effect, run it in a modern terminal with ANSI 24-bit color and SGR mouse-motion reporting support, then maximize the terminal window.
 
 ## Controls
 
-- **Arrow keys / WASD** — move the pupil
-- **Space** — pause/resume pupil easing
-- **R** — return gaze to the center
-- **Q / Esc** — quit and restore the terminal
+- **Move the mouse cursor** — the eye follows the cursor
+- **Alt + F4** — close the terminal window
 
-Python 3.10+ recommended. Standard library only.
+There are no other in-app controls. Python 3.10+ recommended. Standard library only.
