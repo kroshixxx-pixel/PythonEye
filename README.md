@@ -1,20 +1,13 @@
-# PythonEye
+# PythonEye — Crimson
 
-A large animated eye rendered from dense terminal characters and ANSI true-colour shading. Uses only the Python standard library.
+A desktop window that renders a large animated eye as dense, colored ASCII characters. The eye follows the mouse and blinks.
 
-## Run on Windows 10
+## Windows 10
 
-Install Python 3 if it is not already installed, then double-click `main.py`. If Windows opens it in an editor instead of running it, open Command Prompt in the project folder and run:
+1. Download the repository as a ZIP and extract it.
+2. Double-click **start.bat**. It installs the Pillow image library and starts the app.
+3. Move the mouse over the window to direct the gaze. Close with Alt+F4.
 
-```bat
-py main.py
-```
+Python 3 must be installed. The first launch needs an internet connection to install Pillow.
 
-For the best detail, maximize the terminal window. The program uses the available terminal character cells; it does not change the terminal's font size. Smaller terminal font settings show more detail at once.
-
-## Controls
-
-- Move the mouse cursor — the eye follows it.
-- Alt + F4 — close the terminal window.
-
-There are no other in-app controls.
+The app opens a separate maximized window titled **Eye - Crimson**; it no longer runs as a small terminal drawing.
