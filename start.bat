@@ -1,0 +1,11 @@
+@echo off
+cd /d "%~dp0"
+py -m pip install -r requirements.txt
+if errorlevel 1 (
+  echo.
+  echo Could not install requirements. Check your Python installation and internet connection.
+  pause
+  exit /b 1
+)
+py main.py
+if errorlevel 1 pause
