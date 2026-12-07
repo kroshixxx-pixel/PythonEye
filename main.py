@@ -2,7 +2,7 @@
 """PythonEye — a full-screen, text-rendered animated eye.
 
 Run with: python main.py
-Controls: arrows / WASD move the pupil, SPACE pause, R recenter, Q or ESC quit.
+Controls: move the mouse to direct the gaze; Alt+F4 closes the terminal window.
 Only the Python standard library is used.
 """
 from __future__ import annotations
@@ -21,6 +21,8 @@ ALT_ON = ESC + "?1049h"
 ALT_OFF = ESC + "?1049l"
 HIDE_CURSOR = ESC + "?25l"
 SHOW_CURSOR = ESC + "?25h"
+MOUSE_ON = ESC + "?1003h" + ESC + "?1006h"
+MOUSE_OFF = ESC + "?1003l" + ESC + "?1006l"
 CLEAR = ESC + "2J"
 HOME = ESC + "H"
 
@@ -152,23 +154,27 @@ def enable_windows_ansi():
     except Exception:
         pass
 
-def read_key():
+def read_mouse_event(buffer: str):
+    """Return (x, y, remaining_buffer) for an SGR mouse motion event."""
+    import re
+    match = re.search(r"\x1b\[<(\d+);(\d+);(\d+)M", buffer)
+    if not match:
+        marker = buffer.rfind("\x1b[<")
+        return None, buffer[marker:] if marker >= 0 else ""
+    button, x, y = map(int, match.groups())
+    remaining = buffer[match.end():]
+    if button & 32:
+        return (x, y), remaining
+    return None, remaining
+
+def read_input_chunk():
     if os.name == "nt":
         import msvcrt
-        if not msvcrt.kbhit():
-            return ""
-        ch = msvcrt.getwch()
-        if ch in ("\x00", "\xe0"):
-            return {"H": "UP", "P": "DOWN", "K": "LEFT", "M": "RIGHT"}.get(msvcrt.getwch(), "")
-        return ch.lower()
+        return msvcrt.getwch() if msvcrt.kbhit() else ""
     import select
     if not select.select([sys.stdin], [], [], 0)[0]:
         return ""
-    ch = os.read(sys.stdin.fileno(), 1).decode("utf-8", "ignore")
-    if ch == "\x1b":
-        seq = os.read(sys.stdin.fileno(), 2).decode("utf-8", "ignore")
-        return {"[A": "UP", "[B": "DOWN", "[D": "LEFT", "[C": "RIGHT"}.get(seq, "ESC")
-    return ch.lower()
+    return os.read(sys.stdin.fileno(), 128).decode("utf-8", "ignore")
 
 def main():
     enable_windows_ansi()
@@ -177,29 +183,37 @@ def main():
         import termios, tty
         old = termios.tcgetattr(sys.stdin.fileno())
         tty.setcbreak(sys.stdin.fileno())
+    else:
+        try:
+            import ctypes
+            kernel = ctypes.windll.kernel32
+            handle = kernel.GetStdHandle(-10)
+            mode = ctypes.c_uint()
+            if kernel.GetConsoleMode(handle, ctypes.byref(mode)):
+                kernel.SetConsoleMode(handle, mode.value | 0x0200 | 0x0004)
+        except Exception:
+            pass
+
     eye = Eye()
-    print(ALT_ON + HIDE_CURSOR + CLEAR, end="", flush=True)
+    input_buffer = ""
+    print(ALT_ON + HIDE_CURSOR + MOUSE_ON + CLEAR, end="", flush=True)
     last = time.monotonic()
     try:
         while True:
             now = time.monotonic()
             dt = min(.05, now - last)
             last = now
-            key = read_key()
-            if key in ("q", "ESC", "\x03"):
-                break
-            if key == " ":
-                eye.paused = not eye.paused
-            elif key in ("r",):
-                eye.target_x = eye.target_y = 0
-            elif key in ("LEFT", "a"):
-                eye.target_x = max(-1, eye.target_x - .35)
-            elif key in ("RIGHT", "d"):
-                eye.target_x = min(1, eye.target_x + .35)
-            elif key in ("UP", "w"):
-                eye.target_y = max(-1, eye.target_y - .35)
-            elif key in ("DOWN", "s"):
-                eye.target_y = min(1, eye.target_y + .35)
+            chunk = read_input_chunk()
+            if chunk:
+                input_buffer += chunk
+                while True:
+                    event, input_buffer = read_mouse_event(input_buffer)
+                    if event is None:
+                        break
+                    mouse_x, mouse_y = event
+                    size = shutil.get_terminal_size((100, 32))
+                    eye.target_x = max(-1.0, min(1.0, (mouse_x - size.columns / 2) / max(1, size.columns * .34)))
+                    eye.target_y = max(-1.0, min(1.0, (mouse_y - size.lines / 2) / max(1, size.lines * .34)))
             size = shutil.get_terminal_size((100, 32))
             eye.update(dt)
             sys.stdout.write(eye.render(size.columns, size.lines))
@@ -208,11 +222,12 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        sys.stdout.write(RESET + SHOW_CURSOR + ALT_OFF + "\n")
+        sys.stdout.write(RESET + MOUSE_OFF + SHOW_CURSOR + ALT_OFF + "\n")
         sys.stdout.flush()
         if old is not None:
             import termios
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, old)
+
 
 if __name__ == "__main__":
     main()
