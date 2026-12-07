@@ -12,7 +12,8 @@ def clamp(v, a=0, b=255):
     return max(a, min(b, int(v)))
 
 def make_eye(gaze_x, gaze_y, blink, width, height, t):
-    # Draw a richly shaded eye, then rasterize it into tiny colored characters.
+    # Build a stable, almond-shaped ASCII eye; keep the texture identical between frames.
+    rng = random.Random(12)
     source = Image.new("RGB", (width, height), (3, 2, 5))
     d = ImageDraw.Draw(source)
     cx, cy = width // 2, height // 2
@@ -24,7 +25,7 @@ def make_eye(gaze_x, gaze_y, blink, width, height, t):
         v = int(5 + 9 * max(0, 1-abs(y-cy)/(height*.8)))
         d.line((0,y,width,y), fill=(v+5, max(0,v-3), v))
     for i in range(90):
-        yy = random.randrange(height)
+        yy = rng.randrange(height)
         xx = random.randrange(width)
         ln = random.randrange(max(3,width//25), max(4,width//5))
         d.line((xx,yy,min(width,xx+ln),yy), fill=(random.randrange(18,55),3,random.randrange(5,15)), width=1)
@@ -32,24 +33,38 @@ def make_eye(gaze_x, gaze_y, blink, width, height, t):
     d.ellipse(box(85,105,1195,650), fill=(10,5,10))
     open_h = 245 * max(.025, 1-blink*.97)
     eye_box = box(105, 360-open_h, 1175, 360+open_h)
-    d.ellipse(eye_box, fill=(104,61,57))
+    # Almond silhouette like the reference clip, not a round cartoon eye.
+    def almond(y_top, y_bottom, x0=105, x1=1175):
+        pts = []
+        for j in range(81):
+            u = j / 80
+            x = x0 + (x1-x0)*u
+            y = y_top + (y_bottom-y_top) * (1 - abs(2*u-1)**1.35)
+            pts.append((int(x*sx), int(y*sy)))
+        for j in range(80, -1, -1):
+            u = j / 80
+            x = x0 + (x1-x0)*u
+            y = y_bottom - (y_bottom-y_top) * (1 - abs(2*u-1)**1.35)
+            pts.append((int(x*sx), int(y*sy)))
+        return pts
+    d.polygon(almond(360-open_h, 360+open_h), fill=(104,61,57))
     # Sclera and natural warm shading.
     sclera = box(145, 360-open_h*.83, 1135, 360+open_h*.83)
-    d.ellipse(sclera, fill=(150,139,132))
-    for i in range(1400):
-        x=random.randint(int(150*sx),min(width-1,int(1130*sx)))
+    d.polygon(almond(360-open_h*.83, 360+open_h*.83, 145, 1135), fill=(150,139,132))
+    for i in range(850):
+        x=rng.randint(int(150*sx),min(width-1,int(1130*sx)))
         y=random.randint(max(0,int((360-open_h*.8)*sy)),min(height-1,int((360+open_h*.8)*sy)))
         if ((x-width/2)/(width*.39))**2 + ((y-height/2)/(height*.23))**2 < 1:
-            col=random.choice([(90,37,35),(112,52,48),(190,170,158),(70,27,30)])
+            col=rng.choice([(90,37,35),(112,52,48),(190,170,158),(70,27,30)])
             d.line((x,y,x+random.randint(2,12),y+random.randint(-2,2)),fill=col,width=1)
     # Iris follows the cursor.
     ix = cx + int(gaze_x * width * .075)
     iy = cy + int(gaze_y * height * .065)
     ir = int(min(width*.205, height*.36))
     d.ellipse((ix-ir,iy-ir,ix+ir,iy+ir), fill=(18,13,16), outline=(55,15,23), width=max(2,int(sx*5)))
-    for i in range(1700):
+    for i in range(1000):
         a=random.random()*math.tau
-        r=random.uniform(ir*.48,ir*.99)
+        r=rng.uniform(ir*.48,ir*.99)
         x=ix+math.cos(a)*r; y=iy+math.sin(a)*r
         length=random.uniform(ir*.015,ir*.13)
         x2=ix+math.cos(a)*(r+length); y2=iy+math.sin(a)*(r+length)
@@ -64,7 +79,7 @@ def make_eye(gaze_x, gaze_y, blink, width, height, t):
     # Eyelid edges and lashes.
     d.arc(box(95,150,1185,580),180,355,fill=(45,12,17),width=max(3,int(sx*10)))
     d.arc(box(95,150,1185,580),5,175,fill=(80,25,29),width=max(2,int(sx*7)))
-    for i in range(170):
+    for i in range(100):
         x=random.randint(int(130*sx),int(1150*sx))
         y=int((360-open_h*.8)*sy)
         d.line((x,y,x+random.randint(-5,5),y-random.randint(4,17)),fill=(15,5,8),width=1)
@@ -112,8 +127,8 @@ class App:
         import time
         now=time.monotonic(); dt=min(.08,now-self.last) if self.last else .033
         self.last=now
-        self.gx+=(self.tx-self.gx)*min(1,dt*4.5)
-        self.gy+=(self.ty-self.gy)*min(1,dt*4.5)
+        self.gx+=(self.tx-self.gx)*min(1,dt*9.0)
+        self.gy+=(self.ty-self.gy)*min(1,dt*9.0)
         elapsed=now-self.started
         if elapsed>self.next_blink:
             self.blink=min(1,self.blink+dt*6)
@@ -125,7 +140,9 @@ class App:
         img=make_eye(self.gx,self.gy,self.blink,w,h,elapsed)
         self.photo=ImageTk.PhotoImage(img)
         self.label.configure(image=self.photo)
-        self.root.after(55,self.frame)
+        # Target 30 FPS; previous 55 ms delay hard-capped the app near 18 FPS.
+        elapsed_ms = (time.monotonic() - now) * 1000
+        self.root.after(max(1, int(33.3 - elapsed_ms)), self.frame)
 
 if __name__=="__main__":
     root=tk.Tk()
