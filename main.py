@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""PythonEye — a full-screen, text-rendered animated eye.
+
+Run with: python main.py
+Controls: arrows / WASD move the pupil, SPACE pause, R recenter, Q or ESC quit.
+Only the Python standard library is used.
+"""
+from __future__ import annotations
+
+import math
+import os
+import random
+import shutil
+import sys
+import time
+
+# ANSI terminal controls
+ESC = "\x1b["
+RESET = ESC + "0m"
+ALT_ON = ESC + "?1049h"
+ALT_OFF = ESC + "?1049l"
+HIDE_CURSOR = ESC + "?25l"
+SHOW_CURSOR = ESC + "?25h"
+CLEAR = ESC + "2J"
+HOME = ESC + "H"
+
+RED = (226, 36, 48)
+DARK_RED = (95, 10, 20)
+PALE = (176, 177, 174)
+WHITE = (218, 218, 211)
+BLACK = (5, 5, 7)
+GLYPHS = " .,:;irsXA253hMHGS#9B&@"
+
+def rgb(color: tuple[int, int, int], char: str, bold: bool = False) -> str:
+    r, g, b = color
+    return f"{ESC}{'1;' if bold else ''}38;2;{r};{g};{b}m{char}"
+
+def mix(a, b, t):
+    t = max(0.0, min(1.0, t))
+    return tuple(int(a[i] * (1 - t) + b[i] * t) for i in range(3))
+
+class Eye:
+    def __init__(self):
+        self.x = 0.0
+        self.y = 0.0
+        self.target_x = 0.0
+        self.target_y = 0.0
+        self.paused = False
+        self.started = time.monotonic()
+        self.rng = random.Random(21)
+        self.blink = 0.0
+        self.next_blink = 2.4
+
+    def update(self, dt: float):
+        if not self.paused:
+            self.x += (self.target_x - self.x) * min(1, dt * 5.5)
+            self.y += (self.target_y - self.y) * min(1, dt * 5.5)
+        t = time.monotonic() - self.started
+        if t >= self.next_blink:
+            self.blink = min(1.0, self.blink + dt * 7)
+            if self.blink >= 1:
+                self.next_blink = t + self.rng.uniform(2.2, 4.5)
+        elif self.blink > 0:
+            self.blink = max(0.0, self.blink - dt * 5)
+
+    def render(self, width: int, height: int) -> str:
+        # Keep a generous border so the composition breathes on any terminal.
+        w = max(30, min(width - 4, int(width * .78)))
+        h = max(12, min(height - 4, int(height * .52)))
+        left = (width - w) // 2
+        top = (height - h) // 2
+        out = [HOME]
+        t = time.monotonic() - self.started
+        iris_cx = w * (.5 + self.x * .16)
+        iris_cy = h * (.50 + self.y * .12)
+        rx, ry = w * .205, h * .37
+        pupil_rx, pupil_ry = rx * .48, ry * .53
+        blink_scale = max(.035, 1.0 - self.blink * .97)
+
+        for yy in range(height):
+            row = []
+            for xx in range(width):
+                x, y = xx - left, yy - top
+                nx = (x - w / 2) / (w * .46)
+                ny = (y - h / 2) / (h * .43)
+                # Almond-shaped opening, slightly tapered at both corners.
+                edge = max(0.0, 1.0 - abs(nx) ** 1.65) ** .68
+                opening = edge * blink_scale
+                inside = abs(ny) < opening and -0.98 < nx < 0.98
+                iris_dx = (x - iris_cx) / rx
+                iris_dy = (y - iris_cy) / max(1, ry * blink_scale)
+                ir = math.sqrt(iris_dx * iris_dx + iris_dy * iris_dy)
+                pr = math.sqrt(((x - iris_cx) / pupil_rx) ** 2 +
+                               ((y - iris_cy) / max(1, pupil_ry * blink_scale)) ** 2)
+                if inside:
+                    if pr < 1:
+                        # Glossy, near-black pupil with a small reflected highlight.
+                        highlight = ((x - (iris_cx - pupil_rx * .30)) / max(1, pupil_rx * .17)) ** 2 + ((y - (iris_cy - pupil_ry * .35)) / max(1, pupil_ry * .18)) ** 2
+                        if highlight < 1:
+                            row.append(rgb((245, 242, 232), "@", True))
+                        else:
+                            row.append(rgb((2, 2, 4), random.choice(" .:;"), True))
+                    elif ir < 1:
+                        # Radial iris fibers, dark spokes and red inner ring.
+                        angle = math.atan2(iris_dy, iris_dx)
+                        fiber = (math.sin(angle * 47 + ir * 18 + t * .6) +
+                                 .45 * math.sin(angle * 83 - ir * 13))
+                        ring = abs(ir - .60) < .035
+                        if ring or fiber > .55:
+                            c = RED if ir < .78 else DARK_RED
+                        else:
+                            c = mix((44, 48, 51), (146, 148, 143), 1 - ir)
+                        glyph = GLYPHS[min(len(GLYPHS)-1, int((1-ir) * (len(GLYPHS)-1)))]
+                        row.append(rgb(c, glyph, ring))
+                    else:
+                        shade = max(0.0, min(1.0, 1 - abs(ny) / max(.01, opening)))
+                        grain = math.sin(x * 1.7 + y * .7 + t * 1.8) * 7
+                        c = mix((19, 17, 20), (173, 174, 169), shade * .85)
+                        c = tuple(max(0, min(255, int(v + grain))) for v in c)
+                        row.append(rgb(c, random.choice(" .,:;irsXA")))
+                else:
+                    # Black field with subtle red horizontal scan/glitch fragments.
+                    noise = math.sin(x * .19 + y * .43 + t * 1.4) * math.cos(y * .31 - t)
+                    streak = (int(t * 11 + y * 3) % 37 == 0 and
+                              self.rng.random() < .045)
+                    if abs(ny) < 1.35 and abs(nx) < 1.12 and (noise > .87 or streak):
+                        row.append(rgb((72, 12, 22), random.choice(".,:;")))
+                    elif (yy < top - 1 or yy > top + h + 1) and self.rng.random() < .001:
+                        row.append(rgb((80, 80, 78), random.choice("01abcdef")))
+                    else:
+                        row.append(" ")
+            out.append("".join(row) + RESET)
+
+        # Small terminal-style status line at the bottom, not a GUI overlay.
+        label = " PYTHON EYE  //  TEXT RENDER ENGINE "
+        hint = " [Q] QUIT   [SPACE] PAUSE   [ARROWS/WASD] LOOK "
+        if height > 2:
+            status = (label + (" " * max(2, width - len(label) - len(hint))) + hint)[:width]
+            out[-1] = rgb((125, 22, 35), status)
+        return "\n".join(out)
+
+def enable_windows_ansi():
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        handle = kernel.GetStdHandle(-11)
+        mode = ctypes.c_uint()
+        if kernel.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel.SetConsoleMode(handle, mode.value | 0x0004)
+    except Exception:
+        pass
+
+def read_key():
+    if os.name == "nt":
+        import msvcrt
+        if not msvcrt.kbhit():
+            return ""
+        ch = msvcrt.getwch()
+        if ch in ("\x00", "\xe0"):
+            return {"H": "UP", "P": "DOWN", "K": "LEFT", "M": "RIGHT"}.get(msvcrt.getwch(), "")
+        return ch.lower()
+    import select
+    if not select.select([sys.stdin], [], [], 0)[0]:
+        return ""
+    ch = os.read(sys.stdin.fileno(), 1).decode("utf-8", "ignore")
+    if ch == "\x1b":
+        seq = os.read(sys.stdin.fileno(), 2).decode("utf-8", "ignore")
+        return {"[A": "UP", "[B": "DOWN", "[D": "LEFT", "[C": "RIGHT"}.get(seq, "ESC")
+    return ch.lower()
+
+def main():
+    enable_windows_ansi()
+    old = None
+    if os.name != "nt":
+        import termios, tty
+        old = termios.tcgetattr(sys.stdin.fileno())
+        tty.setcbreak(sys.stdin.fileno())
+    eye = Eye()
+    print(ALT_ON + HIDE_CURSOR + CLEAR, end="", flush=True)
+    last = time.monotonic()
+    try:
+        while True:
+            now = time.monotonic()
+            dt = min(.05, now - last)
+            last = now
+            key = read_key()
+            if key in ("q", "ESC", "\x03"):
+                break
+            if key == " ":
+                eye.paused = not eye.paused
+            elif key in ("r",):
+                eye.target_x = eye.target_y = 0
+            elif key in ("LEFT", "a"):
+                eye.target_x = max(-1, eye.target_x - .35)
+            elif key in ("RIGHT", "d"):
+                eye.target_x = min(1, eye.target_x + .35)
+            elif key in ("UP", "w"):
+                eye.target_y = max(-1, eye.target_y - .35)
+            elif key in ("DOWN", "s"):
+                eye.target_y = min(1, eye.target_y + .35)
+            size = shutil.get_terminal_size((100, 32))
+            eye.update(dt)
+            sys.stdout.write(eye.render(size.columns, size.lines))
+            sys.stdout.flush()
+            time.sleep(max(0, 1 / 30 - (time.monotonic() - now)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        sys.stdout.write(RESET + SHOW_CURSOR + ALT_OFF + "\n")
+        sys.stdout.flush()
+        if old is not None:
+            import termios
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, old)
+
+if __name__ == "__main__":
+    main()
