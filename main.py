@@ -1,221 +1,133 @@
-#!/usr/bin/env python3
-"""PythonEye — a full-screen, text-rendered animated eye.
-
-Run with: python main.py
-Controls: move the mouse to direct the gaze; Alt+F4 closes the terminal window.
-Only the Python standard library is used.
-"""
-from __future__ import annotations
-
 import math
-import os
 import random
-import shutil
-import sys
-import time
+import tkinter as tk
+from PIL import Image, ImageDraw, ImageFont, ImageTk, ImageFilter
 
-ESC = "\x1b["
-RESET = ESC + "0m"
-ALT_ON = ESC + "?1049h"
-ALT_OFF = ESC + "?1049l"
-HIDE_CURSOR = ESC + "?25l"
-SHOW_CURSOR = ESC + "?25h"
-CLEAR = ESC + "2J"
-HOME = ESC + "H"
-RED = (226, 36, 48)
-DARK_RED = (95, 10, 20)
-GLYPHS = " .,:;irsXA253hMHGS#9B&@"
+W, H = 1280, 720
+CELL_W, CELL_H = 8, 13
+GLYPHS = "  .,:;irsXA253hMHGS#9B&@"
+random.seed(12)
 
-def rgb(color: tuple[int, int, int], char: str, bold: bool = False) -> str:
-    r, g, b = color
-    return f"{ESC}{'1;' if bold else ''}38;2;{r};{g};{b}m{char}"
+def clamp(v, a=0, b=255):
+    return max(a, min(b, int(v)))
 
-def mix(a, b, t):
-    t = max(0.0, min(1.0, t))
-    return tuple(int(a[i] * (1 - t) + b[i] * t) for i in range(3))
+def make_eye(gaze_x, gaze_y, blink, width, height, t):
+    # Draw a richly shaded eye, then rasterize it into tiny colored characters.
+    source = Image.new("RGB", (width, height), (3, 2, 5))
+    d = ImageDraw.Draw(source)
+    cx, cy = width // 2, height // 2
+    sx, sy = width / 1280, height / 720
+    def box(x0,y0,x1,y1):
+        return (int(x0*sx),int(y0*sy),int(x1*sx),int(y1*sy))
+    # Dark red atmospheric background and subtle horizontal haze.
+    for y in range(height):
+        v = int(5 + 9 * max(0, 1-abs(y-cy)/(height*.8)))
+        d.line((0,y,width,y), fill=(v+5, max(0,v-3), v))
+    for i in range(90):
+        yy = random.randrange(height)
+        xx = random.randrange(width)
+        ln = random.randrange(max(3,width//25), max(4,width//5))
+        d.line((xx,yy,min(width,xx+ln),yy), fill=(random.randrange(18,55),3,random.randrange(5,15)), width=1)
+    # Eyelid shadow and opening.
+    d.ellipse(box(85,105,1195,650), fill=(10,5,10))
+    open_h = 245 * max(.025, 1-blink*.97)
+    eye_box = box(105, 360-open_h, 1175, 360+open_h)
+    d.ellipse(eye_box, fill=(104,61,57))
+    # Sclera and natural warm shading.
+    sclera = box(145, 360-open_h*.83, 1135, 360+open_h*.83)
+    d.ellipse(sclera, fill=(150,139,132))
+    for i in range(1400):
+        x=random.randint(int(150*sx),min(width-1,int(1130*sx)))
+        y=random.randint(max(0,int((360-open_h*.8)*sy)),min(height-1,int((360+open_h*.8)*sy)))
+        if ((x-width/2)/(width*.39))**2 + ((y-height/2)/(height*.23))**2 < 1:
+            col=random.choice([(90,37,35),(112,52,48),(190,170,158),(70,27,30)])
+            d.line((x,y,x+random.randint(2,12),y+random.randint(-2,2)),fill=col,width=1)
+    # Iris follows the cursor.
+    ix = cx + int(gaze_x * width * .075)
+    iy = cy + int(gaze_y * height * .065)
+    ir = int(min(width*.205, height*.36))
+    d.ellipse((ix-ir,iy-ir,ix+ir,iy+ir), fill=(18,13,16), outline=(55,15,23), width=max(2,int(sx*5)))
+    for i in range(1700):
+        a=random.random()*math.tau
+        r=random.uniform(ir*.48,ir*.99)
+        x=ix+math.cos(a)*r; y=iy+math.sin(a)*r
+        length=random.uniform(ir*.015,ir*.13)
+        x2=ix+math.cos(a)*(r+length); y2=iy+math.sin(a)*(r+length)
+        c=random.choice([(180,172,160),(125,125,124),(100,35,43),(205,190,178),(70,20,29)])
+        d.line((x,y,x2,y2),fill=c,width=random.choice([1,1,2]))
+    d.ellipse((ix-ir*.53,iy-ir*.53,ix+ir*.53,iy+ir*.53), outline=(155,25,38), width=max(2,int(sx*6)))
+    pr=int(ir*.48)
+    d.ellipse((ix-pr,iy-pr,ix+pr,iy+pr),fill=(2,2,4),outline=(35,8,13),width=3)
+    # Wet highlights.
+    d.ellipse((ix-pr*.43,iy-pr*.48,ix-pr*.13,iy-pr*.18),fill=(250,246,236))
+    d.ellipse((ix+pr*.36,iy+pr*.35,ix+pr*.48,iy+pr*.47),fill=(170,168,160))
+    # Eyelid edges and lashes.
+    d.arc(box(95,150,1185,580),180,355,fill=(45,12,17),width=max(3,int(sx*10)))
+    d.arc(box(95,150,1185,580),5,175,fill=(80,25,29),width=max(2,int(sx*7)))
+    for i in range(170):
+        x=random.randint(int(130*sx),int(1150*sx))
+        y=int((360-open_h*.8)*sy)
+        d.line((x,y,x+random.randint(-5,5),y-random.randint(4,17)),fill=(15,5,8),width=1)
+    # Slight blur blends the painted micro-detail before character sampling.
+    source=source.filter(ImageFilter.GaussianBlur(0.35))
+    cols=max(70,width//CELL_W)
+    rows=max(30,height//CELL_H)
+    small=source.resize((cols,rows),Image.Resampling.LANCZOS)
+    font=ImageFont.truetype("consola.ttf", 11) if __import__("os").path.exists(r"C:\Windows\Fonts\consola.ttf") else ImageFont.load_default()
+    result=Image.new("RGB",(cols*CELL_W,rows*CELL_H),(0,0,0))
+    rd=ImageDraw.Draw(result)
+    for yy in range(rows):
+        for xx in range(cols):
+            r,g,b=small.getpixel((xx,yy))
+            lum=(r*.24+g*.65+b*.11)
+            idx=min(len(GLYPHS)-1,int(lum/255*(len(GLYPHS)-1)))
+            ch=GLYPHS[idx]
+            if ch!=" ":
+                rd.text((xx*CELL_W,yy*CELL_H-2),ch,font=font,fill=(r,g,b))
+    return result
 
-class Eye:
-    def __init__(self):
-        self.x = self.y = self.target_x = self.target_y = 0.0
-        self.started = time.monotonic()
-        self.rng = random.Random(21)
-        self.blink = 0.0
-        self.next_blink = 2.4
+class App:
+    def __init__(self, root):
+        self.root=root
+        root.title("Eye - Crimson")
+        root.configure(bg="black")
+        root.state("zoomed")
+        self.label=tk.Label(root,bg="black",bd=0)
+        self.label.pack(fill="both",expand=True)
+        self.gx=self.gy=self.tx=self.ty=0.0
+        self.blink=0.0
+        self.next_blink=2.8
+        self.started=__import__("time").monotonic()
+        self.last=0
+        root.bind("<Motion>",self.motion)
+        root.bind("<Escape>",lambda e:root.destroy())
+        self.frame()
 
-    def update(self, dt: float):
-        self.x += (self.target_x - self.x) * min(1, dt * 5.5)
-        self.y += (self.target_y - self.y) * min(1, dt * 5.5)
-        t = time.monotonic() - self.started
-        if t >= self.next_blink:
-            self.blink = min(1.0, self.blink + dt * 7)
-            if self.blink >= 1:
-                self.next_blink = t + self.rng.uniform(2.2, 4.5)
-        elif self.blink > 0:
-            self.blink = max(0.0, self.blink - dt * 5)
+    def motion(self,event):
+        w=max(1,self.root.winfo_width()); h=max(1,self.root.winfo_height())
+        self.tx=max(-1,min(1,(event.x-w/2)/(w*.42)))
+        self.ty=max(-1,min(1,(event.y-h/2)/(h*.42)))
 
-    def render(self, width: int, height: int) -> str:
-        # Use most of the terminal: more character cells means finer ASCII detail.
-        w = max(24, min(width - 2, int(width * .86)))
-        h = max(8, min(height - 2, int(height * .56)))
-        left = (width - w) // 2
-        top = (height - h) // 2
-        out = [HOME]
-        t = time.monotonic() - self.started
-        iris_cx = w * (.5 + self.x * .16)
-        iris_cy = h * (.50 + self.y * .12)
-        rx, ry = w * .205, h * .37
-        pupil_rx, pupil_ry = rx * .48, ry * .53
-        blink_scale = max(.035, 1.0 - self.blink * .97)
+    def frame(self):
+        import time
+        now=time.monotonic(); dt=min(.08,now-self.last) if self.last else .033
+        self.last=now
+        self.gx+=(self.tx-self.gx)*min(1,dt*4.5)
+        self.gy+=(self.ty-self.gy)*min(1,dt*4.5)
+        elapsed=now-self.started
+        if elapsed>self.next_blink:
+            self.blink=min(1,self.blink+dt*6)
+            if self.blink>=1:
+                self.next_blink=elapsed+random.uniform(2.2,4.2)
+        elif self.blink>0:
+            self.blink=max(0,self.blink-dt*5)
+        w=max(800,self.root.winfo_width()-20); h=max(450,self.root.winfo_height()-20)
+        img=make_eye(self.gx,self.gy,self.blink,w,h,elapsed)
+        self.photo=ImageTk.PhotoImage(img)
+        self.label.configure(image=self.photo)
+        self.root.after(55,self.frame)
 
-        for yy in range(height):
-            row = []
-            for xx in range(width):
-                x, y = xx - left, yy - top
-                nx = (x - w / 2) / (w * .46)
-                ny = (y - h / 2) / (h * .43)
-                edge = max(0.0, 1.0 - abs(nx) ** 1.65) ** .68
-                opening = edge * blink_scale
-                inside = abs(ny) < opening and -0.98 < nx < 0.98
-                iris_dx = (x - iris_cx) / rx
-                iris_dy = (y - iris_cy) / max(1, ry * blink_scale)
-                ir = math.sqrt(iris_dx * iris_dx + iris_dy * iris_dy)
-                pr = math.sqrt(((x - iris_cx) / pupil_rx) ** 2 +
-                               ((y - iris_cy) / max(1, pupil_ry * blink_scale)) ** 2)
-                if inside:
-                    if pr < 1:
-                        highlight = (((x - (iris_cx - pupil_rx * .30)) / max(1, pupil_rx * .17)) ** 2 +
-                                     ((y - (iris_cy - pupil_ry * .35)) / max(1, pupil_ry * .18)) ** 2)
-                        if highlight < 1:
-                            row.append(rgb((245, 242, 232), "@", True))
-                        else:
-                            row.append(rgb((2, 2, 4), random.choice(" .:;"), True))
-                    elif ir < 1:
-                        angle = math.atan2(iris_dy, iris_dx)
-                        fiber = (math.sin(angle * 47 + ir * 18 + t * .6) +
-                                 .45 * math.sin(angle * 83 - ir * 13))
-                        ring = abs(ir - .60) < .035
-                        if ring or fiber > .55:
-                            c = RED if ir < .78 else DARK_RED
-                        else:
-                            c = mix((44, 48, 51), (146, 148, 143), 1 - ir)
-                        glyph = GLYPHS[min(len(GLYPHS)-1, int((1-ir) * (len(GLYPHS)-1)))]
-                        row.append(rgb(c, glyph, ring))
-                    else:
-                        shade = max(0.0, min(1.0, 1 - abs(ny) / max(.01, opening)))
-                        grain = math.sin(x * 1.7 + y * .7 + t * 1.8) * 7
-                        c = mix((19, 17, 20), (173, 174, 169), shade * .85)
-                        c = tuple(max(0, min(255, int(v + grain))) for v in c)
-                        row.append(rgb(c, random.choice(" .,:;irsXA")))
-                else:
-                    noise = math.sin(x * .19 + y * .43 + t * 1.4) * math.cos(y * .31 - t)
-                    streak = (int(t * 11 + y * 3) % 37 == 0 and
-                              self.rng.random() < .045)
-                    if abs(ny) < 1.35 and abs(nx) < 1.12 and (noise > .87 or streak):
-                        row.append(rgb((72, 12, 22), random.choice(".,:;")))
-                    else:
-                        row.append(" ")
-            out.append("".join(row) + RESET)
-
-        return "\n".join(out)
-
-def enable_windows_ansi():
-    if os.name != "nt":
-        return
-    try:
-        import ctypes
-        kernel = ctypes.windll.kernel32
-        handle = kernel.GetStdHandle(-11)
-        mode = ctypes.c_uint()
-        if kernel.GetConsoleMode(handle, ctypes.byref(mode)):
-            kernel.SetConsoleMode(handle, mode.value | 0x0004)
-    except Exception:
-        pass
-
-def read_windows_mouse_events():
-    import ctypes
-    from ctypes import wintypes
-
-    class COORD(ctypes.Structure):
-        _fields_ = [("X", wintypes.SHORT), ("Y", wintypes.SHORT)]
-
-    class MOUSE_EVENT_RECORD(ctypes.Structure):
-        _fields_ = [("dwMousePosition", COORD), ("dwButtonState", wintypes.DWORD),
-                    ("dwControlKeyState", wintypes.DWORD), ("dwEventFlags", wintypes.DWORD)]
-
-    class EVENT_UNION(ctypes.Union):
-        _fields_ = [("MouseEvent", MOUSE_EVENT_RECORD), ("raw", ctypes.c_byte * 16)]
-
-    class INPUT_RECORD(ctypes.Structure):
-        _fields_ = [("EventType", wintypes.WORD), ("Event", EVENT_UNION)]
-
-    kernel = ctypes.windll.kernel32
-    handle = kernel.GetStdHandle(-10)
-    count = wintypes.DWORD()
-    events = []
-    while kernel.GetNumberOfConsoleInputEvents(handle, ctypes.byref(count)) and count.value:
-        batch_count = min(count.value, 64)
-        batch = (INPUT_RECORD * batch_count)()
-        read = wintypes.DWORD()
-        if not kernel.ReadConsoleInputW(handle, batch, batch_count, ctypes.byref(read)):
-            break
-        for record in batch[:read.value]:
-            if record.EventType == 2:
-                mouse = record.Event.MouseEvent
-                if mouse.dwEventFlags == 1:
-                    events.append((mouse.dwMousePosition.X + 1, mouse.dwMousePosition.Y + 1))
-    return events
-
-def main():
-    enable_windows_ansi()
-    old_mode = None
-    kernel = None
-    handle = None
-    if os.name == "nt":
-        import ctypes
-        kernel = ctypes.windll.kernel32
-        handle = kernel.GetStdHandle(-10)
-        mode = ctypes.c_uint()
-        if kernel.GetConsoleMode(handle, ctypes.byref(mode)):
-            old_mode = mode.value
-            # Mouse input + extended flags; disable Quick Edit so clicks don't freeze animation.
-            kernel.SetConsoleMode(handle, (mode.value | 0x0010 | 0x0080 | 0x0004) & ~0x0040)
-
-    eye = Eye()
-    print(ALT_ON + HIDE_CURSOR + CLEAR, end="", flush=True)
-    last = time.monotonic()
-    try:
-        while True:
-            now = time.monotonic()
-            dt = min(.05, now - last)
-            last = now
-            if os.name == "nt":
-                mouse_events = read_windows_mouse_events()
-            else:
-                import select
-                import termios
-                import tty
-                if old_mode is None:
-                    old_mode = termios.tcgetattr(sys.stdin.fileno())
-                    tty.setcbreak(sys.stdin.fileno())
-                mouse_events = []
-                if select.select([sys.stdin], [], [], 0)[0]:
-                    data = os.read(sys.stdin.fileno(), 256).decode("utf-8", "ignore")
-                    import re
-                    for match in re.finditer(r"\x1b\[<\d+;(\d+);(\d+)M", data):
-                        mouse_events.append((int(match.group(1)), int(match.group(2))))
-            for mouse_x, mouse_y in mouse_events:
-                size = shutil.get_terminal_size((100, 32))
-                eye.target_x = max(-1.0, min(1.0, (mouse_x - size.columns / 2) / max(1, size.columns * .34)))
-                eye.target_y = max(-1.0, min(1.0, (mouse_y - size.lines / 2) / max(1, size.lines * .34)))
-            size = shutil.get_terminal_size((100, 32))
-            eye.update(dt)
-            sys.stdout.write(eye.render(size.columns, size.lines))
-            sys.stdout.flush()
-            time.sleep(max(0, 1 / 30 - (time.monotonic() - now)))
-    except KeyboardInterrupt:
-        pass
-    finally:
-        sys.stdout.write(RESET + "\x1b[?1003l\x1b[?1006l" + SHOW_CURSOR + ALT_OFF + "\n")
-        sys.stdout.flush()
-        if os.name == "nt" and old_mode is not None:
-            kernel.SetConsoleMode(handle, old_mode)
+if __name__=="__main__":
+    root=tk.Tk()
+    App(root)
+    root.mainloop()
