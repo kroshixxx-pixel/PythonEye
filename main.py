@@ -67,8 +67,8 @@ class Eye:
 
     def render(self, width: int, height: int) -> str:
         # Keep a generous border so the composition breathes on any terminal.
-        w = max(30, min(width - 4, int(width * .78)))
-        h = max(12, min(height - 4, int(height * .52)))
+        w = max(10, min(width - 4, int(width * .156)))
+        h = max(4, min(height - 4, int(height * .104)))
         left = (width - w) // 2
         top = (height - h) // 2
         out = [HOME]
@@ -135,9 +135,8 @@ class Eye:
 
         # Small terminal-style status line at the bottom, not a GUI overlay.
         label = " PYTHON EYE  //  TEXT RENDER ENGINE "
-        hint = " [Q] QUIT   [SPACE] PAUSE   [ARROWS/WASD] LOOK "
         if height > 2:
-            status = (label + (" " * max(2, width - len(label) - len(hint))) + hint)[:width]
+            status = label[:width]
             out[-1] = rgb((125, 22, 35), status) + RESET
         return "\n".join(out)
 
@@ -167,10 +166,47 @@ def read_mouse_event(buffer: str):
         return (x, y), remaining
     return None, remaining
 
+def read_windows_mouse_events():
+    """Read native Windows console mouse records without relying on msvcrt."""
+    import ctypes
+    from ctypes import wintypes
+
+    class COORD(ctypes.Structure):
+        _fields_ = [("X", wintypes.SHORT), ("Y", wintypes.SHORT)]
+
+    class MOUSE_EVENT_RECORD(ctypes.Structure):
+        _fields_ = [("dwMousePosition", COORD),
+                    ("dwButtonState", wintypes.DWORD),
+                    ("dwControlKeyState", wintypes.DWORD),
+                    ("dwEventFlags", wintypes.DWORD)]
+
+    class EVENT_UNION(ctypes.Union):
+        _fields_ = [("MouseEvent", MOUSE_EVENT_RECORD),
+                    ("raw", ctypes.c_byte * 16)]
+
+    class INPUT_RECORD(ctypes.Structure):
+        _fields_ = [("EventType", wintypes.WORD), ("Event", EVENT_UNION)]
+
+    kernel = ctypes.windll.kernel32
+    handle = kernel.GetStdHandle(-10)
+    count = wintypes.DWORD()
+    events = []
+    while kernel.GetNumberOfConsoleInputEvents(handle, ctypes.byref(count)) and count.value:
+        batch_count = min(count.value, 64)
+        batch = (INPUT_RECORD * batch_count)()
+        read = wintypes.DWORD()
+        if not kernel.ReadConsoleInputW(handle, batch, batch_count, ctypes.byref(read)):
+            break
+        for record in batch[:read.value]:
+            if record.EventType == 2:
+                mouse = record.Event.MouseEvent
+                if mouse.dwEventFlags == 1:
+                    events.append((mouse.dwMousePosition.X + 1, mouse.dwMousePosition.Y + 1))
+    return events
+
 def read_input_chunk():
     if os.name == "nt":
-        import msvcrt
-        return msvcrt.getwch() if msvcrt.kbhit() else ""
+        return ""
     import select
     if not select.select([sys.stdin], [], [], 0)[0]:
         return ""
@@ -190,7 +226,7 @@ def main():
             handle = kernel.GetStdHandle(-10)
             mode = ctypes.c_uint()
             if kernel.GetConsoleMode(handle, ctypes.byref(mode)):
-                kernel.SetConsoleMode(handle, mode.value | 0x0200 | 0x0004)
+                kernel.SetConsoleMode(handle, mode.value | 0x0010 | 0x0080 | 0x0004)
         except Exception:
             pass
 
@@ -203,17 +239,22 @@ def main():
             now = time.monotonic()
             dt = min(.05, now - last)
             last = now
-            chunk = read_input_chunk()
-            if chunk:
-                input_buffer += chunk
+            if os.name == "nt":
+                mouse_events = read_windows_mouse_events()
+            else:
+                chunk = read_input_chunk()
+                if chunk:
+                    input_buffer += chunk
+                mouse_events = []
                 while True:
                     event, input_buffer = read_mouse_event(input_buffer)
                     if event is None:
                         break
-                    mouse_x, mouse_y = event
-                    size = shutil.get_terminal_size((100, 32))
-                    eye.target_x = max(-1.0, min(1.0, (mouse_x - size.columns / 2) / max(1, size.columns * .34)))
-                    eye.target_y = max(-1.0, min(1.0, (mouse_y - size.lines / 2) / max(1, size.lines * .34)))
+                    mouse_events.append(event)
+            for mouse_x, mouse_y in mouse_events:
+                size = shutil.get_terminal_size((100, 32))
+                eye.target_x = max(-1.0, min(1.0, (mouse_x - size.columns / 2) / max(1, size.columns * .34)))
+                eye.target_y = max(-1.0, min(1.0, (mouse_y - size.lines / 2) / max(1, size.lines * .34)))
             size = shutil.get_terminal_size((100, 32))
             eye.update(dt)
             sys.stdout.write(eye.render(size.columns, size.lines))
